@@ -1,0 +1,50 @@
+[package]
+name = "rs-mailkit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.86"
+license = "MIT"
+authors = ["AD-RIAN Studio"]
+description = "Strictly typed, modular, and composable email composition and dispatch library for Rust."
+readme = "README.md"
+repository = "https://github.com/AD-RIAN-Studio/rs-mailkit"
+homepage = "https://github.com/AD-RIAN-Studio/rs-mailkit"
+documentation = "https://docs.rs/rs-mailkit"
+keywords = ["email", "mailer", "transactional-email", "cpaas", "zoho"]
+categories = ["email"]
+exclude = [".agents", ".github", "AGENTS.md", "demo-newsletter.html"]
+
+[lib]
+name = "rs_mailkit"
+path = "src/lib.rs"
+
+[features]
+default = ["cpaas"]
+http = ["dep:ureq"]
+cpaas = ["http", "dep:base64"]
+async = ["dep:async-trait", "dep:tokio", "dep:reqwest"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+regex = "1"
+ureq = { version = "3.5", optional = true }
+base64 = { version = "0.23", optional = true, default-features = false, features = ["std"] }
+async-trait = { version = "0.1", optional = true }
+tokio = { version = "1", optional = true, features = ["rt"] }
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[package.metadata.docs.rs]
+all-features = true
+
+[[example]]
+name = "async_memory"
+required-features = ["async"]
+
+[[example]]
+name = "cpaas_send"
+required-features = ["cpaas"]
