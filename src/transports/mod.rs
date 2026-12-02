@@ -10,4 +10,8 @@ pub mod cpaas;
 #[cfg(any(feature = "http", feature = "async"))]
 pub mod http;
 pub mod memory;
+#[cfg(any(feature = "cpaas", feature = "smtp"))]
+pub(crate) mod results;
 pub mod sender;
+#[cfg(feature = "smtp")]
+pub mod smtp;

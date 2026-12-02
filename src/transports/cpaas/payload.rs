@@ -5,9 +5,9 @@ use base64::engine::general_purpose::STANDARD;
 
 use crate::core::errors::TransportError;
 use crate::core::types::{
-    AttachmentContent, BulkRecipient, BulkSendOptions, EmailAddress, EmailAttachment,
-    KnownTemplateSendOptions, Recipient, RecipientList, SendMailOptions, normalize_recipient,
-    normalize_recipients,
+    AttachmentContent, AttachmentEncoding, BulkRecipient, BulkSendOptions, EmailAddress,
+    EmailAttachment, KnownTemplateSendOptions, Recipient, RecipientList, SendMailOptions,
+    normalize_recipient, normalize_recipients,
 };
 use crate::transports::cpaas::settings::{CpaasSettings, TRANSPORT_NAME};
 use crate::transports::cpaas::types::{
@@ -449,6 +449,11 @@ impl CpaasPayloadBuilder {
 
     fn attachment_payload(attachment: &EmailAttachment) -> CpaasAttachmentPayload {
         let content = match &attachment.content {
+            AttachmentContent::Text(text)
+                if attachment.encoding == Some(AttachmentEncoding::Utf8) =>
+            {
+                STANDARD.encode(text.as_bytes())
+            }
             AttachmentContent::Text(text) => text.clone(),
             AttachmentContent::Bytes(bytes) => STANDARD.encode(bytes),
         };

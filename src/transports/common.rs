@@ -4,10 +4,8 @@
 //! these helpers cover behavior that is identical across providers.
 
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::core::errors::TransportError;
-use crate::core::types::{BulkSendResult, SendResult};
 use crate::transports::http::types::HttpError;
 
 /// Names used in transport errors.
@@ -75,15 +73,4 @@ pub(crate) fn wrap_batch_error(
     wrapped.raw_response = error.raw_response.clone();
     wrapped.cause = Some(Box::new(error));
     wrapped
-}
-
-/// Combines successful single-send results into an always-array bulk result.
-pub(crate) fn combine_bulk_results(results: Vec<SendResult>) -> BulkSendResult {
-    let message_id = results.iter().find_map(|result| result.message_id.clone());
-    let raw_responses = results
-        .into_iter()
-        .map(|result| result.raw_response.unwrap_or(Value::Null))
-        .collect();
-
-    BulkSendResult::new(message_id, raw_responses)
 }

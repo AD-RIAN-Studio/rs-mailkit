@@ -245,8 +245,9 @@ impl From<BulkRecipient> for EmailAddress {
 
 /// Email attachment representation.
 ///
-/// String content is treated as already base64-encoded by the CPaaS transport;
-/// byte content is encoded automatically.
+/// String content is treated according to [`EmailAttachment::encoding`].
+/// The transport-specific default is base64 for Zoho CPaaS and UTF-8 for
+/// SMTP; byte content is always encoded automatically.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EmailAttachment {
@@ -254,6 +255,12 @@ pub struct EmailAttachment {
     pub filename: String,
     /// File content.
     pub content: AttachmentContent,
+    /// How a string `content` value is interpreted.
+    ///
+    /// Defaults are transport-specific: Zoho CPaaS treats strings as base64;
+    /// SMTP treats strings as UTF-8. Ignored for byte content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<AttachmentEncoding>,
     /// Optional MIME type.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mime_type: Option<String>,
@@ -271,6 +278,7 @@ impl EmailAttachment {
         Self {
             filename: filename.into(),
             content: content.into(),
+            encoding: None,
             mime_type: None,
             content_type: None,
             cid: None,
@@ -283,11 +291,22 @@ impl Default for EmailAttachment {
         Self {
             filename: String::new(),
             content: AttachmentContent::Text(String::new()),
+            encoding: None,
             mime_type: None,
             content_type: None,
             cid: None,
         }
     }
+}
+
+/// How a string attachment's `content` is interpreted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentEncoding {
+    /// The string is already base64-encoded.
+    Base64,
+    /// The string is plain UTF-8 text and is encoded by the transport.
+    Utf8,
 }
 
 /// Attachment content: base64 text or raw bytes.

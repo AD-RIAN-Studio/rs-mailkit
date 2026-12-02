@@ -8,15 +8,18 @@
 Strictly typed, modular, and composable email composition and dispatch for Rust.
 
 `rs-mailkit` is a safe Rust port of [`ts-mailkit`](https://github.com/AD-RIAN-Studio/ts-mailkit)
-(targeting v3.2.0 behavior). It keeps the same domain model, template factory,
+(targeting v3.3.0 behavior). It keeps the same domain model, template factory,
 renderer output, transport semantics, and error messages while using idiomatic
 Rust naming and feature gates.
 
 - **No unsafe code**: the crate starts with `#![forbid(unsafe_code)]`.
 - **Sync by default**: Zoho CPaaS uses the lightweight blocking `ureq` client.
+- **Opt-in SMTP**: enable the `smtp` feature for a synchronous `lettre`-backed
+  transport with STARTTLS/implicit TLS, password/OAuth2 auth, DKIM, verify, and
+  close.
 - **Optional async**: enable the `async` feature for async traits, the
   `AsyncMailKit` facade, and a `reqwest` + `tokio` CPaaS sender.
-- **Pluggable transports**: CPaaS, in-memory, console, and your own
+- **Pluggable transports**: CPaaS, SMTP, in-memory, console, and your own
   `EmailSender` implementations.
 - **Typed DTOs**: verification, password reset, 2FA, magic link, newsletter,
   and simple-message templates.
@@ -49,17 +52,26 @@ For async support (and async CPaaS when `cpaas` is also enabled):
 rs-mailkit = { version = "0.1", features = ["async"] }
 ```
 
+For SMTP:
+
+```toml
+[dependencies]
+rs-mailkit = { version = "0.1", features = ["smtp"] }
+```
+
 ### Feature flags
 
 | Feature | Default | Adds |
 | --- | --- | --- |
 | `cpaas` | yes | Synchronous Zoho CPaaS transport; implies `http` and adds `base64` |
 | `http` | via `cpaas` | Provider-agnostic HTTP request/response types and the `ureq` client |
+| `smtp` | no | Synchronous SMTP via `lettre` (rustls and DKIM); independent of `http`/`cpaas` |
 | `async` | no | `AsyncEmailSender`, `AsyncEmailRenderer`, `AsyncMailKit`, `ReqwestAsyncHttpClient`, `AsyncCpaasHttpSender` via `reqwest`/`tokio` |
 | `cpaas` + `async` | — | Both sync `CpaasHttpSender` and async `AsyncCpaasHttpSender` |
 
 HTTP-based providers share `transports::http`: enable `http` for the
-synchronous `ureq` client and/or `async` for `reqwest`.
+synchronous `ureq` client and/or `async` for `reqwest`. SMTP uses its own
+protocol client and does not need the HTTP layer.
 
 ---
 
@@ -125,6 +137,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+### SMTP (sync)
+
+Enable the `smtp` feature. The default port is `587` with STARTTLS when
+available; port `465` or `secure: Some(true)` selects implicit TLS.
+
+```rust
+use std::sync::Arc;
+use rs_mailkit::{
+    MailKitOptions, SendMailOptions, SmtpAuth, SmtpConfig, SmtpPasswordAuth, SmtpSender,
+    create_mail_kit,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let transport = SmtpSender::new(SmtpConfig {
+        auth: Some(SmtpAuth::Password(SmtpPasswordAuth::new(
+            std::env::var("SMTP_USER")?,
+            std::env::var("SMTP_PASS")?,
+        ))),
+        ..SmtpConfig::new("noreply@yourdomain.com", "smtp.yourdomain.com")
+    })?;
+
+    transport.verify()?;
+
+    let mailer = create_mail_kit(MailKitOptions::new(Arc::new(transport)))?;
+    mailer.send_raw(SendMailOptions {
+        to: "user@example.com".into(),
+        subject: "Hello".to_string(),
+        html: "<p>Hello</p>".to_string(),
+        ..Default::default()
+    })?;
+
+    Ok(())
+}
+```
+
+Notes:
+
+- `send_bulk` sends one private message per recipient; `cc`/`bcc` are included
+  on the first message only, and a failure stops the loop with the recipient
+  index and address.
+- `verify()` checks the connection without sending, and `close()` drops the
+  underlying client so the next send creates a new one.
+- Provider-side template methods are not available over SMTP.
+- String attachment content is UTF-8 by default. Set
+  `encoding: Some(AttachmentEncoding::Base64)` for already-encoded content, or
+  use `AttachmentContent::Bytes` for binary data.
+- OAuth2 takes an explicit access token (`SmtpOAuth2Auth`); refresh it with your
+  identity provider and create a new sender when it changes.
+- Async applications can wrap `SmtpSender` in `BlockingEmailSenderAdapter`.
 
 ---
 
@@ -515,18 +577,21 @@ newsletter (within the same calendar year, due to the dynamic footer year).
   and `transports`.
 - Provider-agnostic HTTP contracts and default clients live in
   `transports::http`; provider modules such as `transports::cpaas` contain only
-  provider-specific behavior.
+  provider-specific behavior. SMTP lives in `transports::smtp` and uses its own
+  protocol client.
 - `#![forbid(unsafe_code)]` is enforced crate-wide.
 
 ### Deliberate deviations
 
 - Constructors return `Result` instead of throwing (`MailKit::new`,
-  `CpaasHttpSender::new`, etc.).
+  `CpaasHttpSender::new`, `SmtpSender::new`, etc.).
 - The default factory is `EmailTemplateFactory::default_instance()`; Rust cannot
   have an inherent instance method and associated function with the same name.
 - Bulk sends always return `BulkSendResult { raw_responses: Vec<Value> }`
   instead of the TypeScript object/array conditional.
 - `fetch` injection becomes the `HttpClient` / `AsyncHttpClient` traits.
+- SMTP uses `lettre` instead of `nodemailer`; OAuth2 requires an explicit
+  access token, and nodemailer-only options are omitted. See `docs/PARITY.md`.
 - Console branding uses `[rs-mailkit:console]`.
 
 ---
@@ -538,7 +603,9 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --no-default-features
 cargo test --no-default-features --features http
+cargo test --no-default-features --features smtp
 cargo test --features cpaas
+cargo test --features "cpaas smtp"
 cargo test --no-default-features --features async
 cargo test --all-features
 cargo doc --all-features --no-deps

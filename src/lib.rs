@@ -2,6 +2,7 @@
 //!
 //! `rs-mailkit` is a Rust port of the `ts-mailkit` library. The default build
 //! is fully synchronous and uses `ureq` for the Zoho CPaaS transport. Enable
+//! the `smtp` feature for the synchronous `lettre`-backed `SmtpSender`, and
 //! the `async` feature for async transports and the [`AsyncMailKit`] facade.
 //!
 //! # Quick start
@@ -97,3 +98,12 @@ pub use crate::transports::cpaas::types::*;
 
 #[cfg(all(feature = "cpaas", feature = "async"))]
 pub use crate::transports::cpaas::async_sender::AsyncCpaasHttpSender;
+
+#[cfg(feature = "smtp")]
+pub use crate::transports::smtp::config::*;
+#[cfg(feature = "smtp")]
+pub use crate::transports::smtp::message::*;
+#[cfg(feature = "smtp")]
+pub use crate::transports::smtp::sender::SmtpSender;
+#[cfg(feature = "smtp")]
+pub use crate::transports::smtp::transporter::*;

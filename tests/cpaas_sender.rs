@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use common::{MockHttpClient, body_json, header_value, http_error, json_response};
 use rs_mailkit::{
-    AttachmentContent, BulkKnownTemplateSendOptions, BulkRecipient, BulkSendOptions,
-    CpaasHttpConfig, CpaasHttpSender, EmailAddress, EmailAttachment, EmailSender, HttpClient,
-    KnownTemplateSendOptions, Recipient, RecipientList, SendMailOptions,
+    AttachmentContent, AttachmentEncoding, BulkKnownTemplateSendOptions, BulkRecipient,
+    BulkSendOptions, CpaasHttpConfig, CpaasHttpSender, EmailAddress, EmailAttachment, EmailSender,
+    HttpClient, KnownTemplateSendOptions, Recipient, RecipientList, SendMailOptions,
 };
 use serde_json::json;
 
@@ -676,6 +676,75 @@ fn base64_encodes_byte_attachment_content() {
     let body = body_json(&mock.requests()[0]);
     assert_eq!(body["attachments"][0]["content"], "aGVsbG8=");
     assert_eq!(body["attachments"][0]["mime_type"], "text/plain");
+}
+
+#[test]
+fn encodes_explicit_utf8_attachments_and_preserves_base64_attachments() {
+    let mock = Arc::new(MockHttpClient::with_response(json_response(
+        200,
+        json!({ "data": [{ "message_id": "att-1" }] }),
+    )));
+    let sender = sender_with(mock.clone(), "token", "from@domain.com");
+
+    sender
+        .send(SendMailOptions {
+            to: "to@example.com".into(),
+            subject: "Attachments".to_string(),
+            html: "<p>Files</p>".to_string(),
+            attachments: Some(vec![
+                EmailAttachment {
+                    filename: "plain.txt".to_string(),
+                    content: AttachmentContent::Text("Hello, world!".to_string()),
+                    encoding: Some(AttachmentEncoding::Utf8),
+                    ..Default::default()
+                },
+                EmailAttachment {
+                    filename: "explicit.bin".to_string(),
+                    content: AttachmentContent::Text("AAEC".to_string()),
+                    encoding: Some(AttachmentEncoding::Base64),
+                    ..Default::default()
+                },
+                EmailAttachment {
+                    filename: "legacy.bin".to_string(),
+                    content: AttachmentContent::Text("AAEC".to_string()),
+                    ..Default::default()
+                },
+                EmailAttachment {
+                    filename: "raw.bin".to_string(),
+                    content: AttachmentContent::Bytes(vec![1, 2, 3]),
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        })
+        .unwrap();
+
+    let body = body_json(&mock.requests()[0]);
+    assert_eq!(
+        body["attachments"],
+        json!([
+            {
+                "name": "plain.txt",
+                "content": "SGVsbG8sIHdvcmxkIQ==",
+                "mime_type": "application/octet-stream"
+            },
+            {
+                "name": "explicit.bin",
+                "content": "AAEC",
+                "mime_type": "application/octet-stream"
+            },
+            {
+                "name": "legacy.bin",
+                "content": "AAEC",
+                "mime_type": "application/octet-stream"
+            },
+            {
+                "name": "raw.bin",
+                "content": "AQID",
+                "mime_type": "application/octet-stream"
+            }
+        ])
+    );
 }
 
 #[test]
