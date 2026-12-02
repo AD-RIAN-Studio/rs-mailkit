@@ -10,13 +10,14 @@ use crate::core::types::{
     BulkKnownTemplateSendOptions, BulkSendOptions, BulkSendResult, KnownTemplateSendOptions,
     SendMailOptions, SendResult,
 };
-use crate::transports::common::{network_error, serialize_json_payload, wrap_batch_error};
+use crate::transports::common::{
+    combine_bulk_results, network_error, serialize_json_payload, wrap_batch_error,
+};
 use crate::transports::cpaas::payload::CpaasPayloadBuilder;
 use crate::transports::cpaas::settings::{CPAAS_LABELS, CpaasSettings, TRANSPORT_NAME};
 use crate::transports::cpaas::types::CpaasHttpConfig;
 use crate::transports::http::sync_client::{HttpClient, UreqHttpClient};
 use crate::transports::http::types::{HttpRequest, HttpResponse};
-use crate::transports::results::combine_bulk_results;
 use crate::transports::sender::EmailSender;
 
 /// Zoho CPaaS transactional email HTTP transport adapter.

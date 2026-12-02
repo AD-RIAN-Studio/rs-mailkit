@@ -20,7 +20,7 @@ use lettre::{Address, Message, SmtpTransport, Transport};
 use crate::core::errors::ConfigurationError;
 use crate::core::types::EmailAddress;
 use crate::transports::smtp::config::{
-    SmtpAuth, SmtpConfig, SmtpDkimAlgorithm, SmtpSecurityMode, SmtpTlsVersion,
+    SmtpAuth, SmtpConfig, SmtpDkimAlgorithm, SmtpSecurityMode, SmtpTlsVersion, config_error,
     resolve_port_and_secure, resolve_security_mode,
 };
 use crate::transports::smtp::message::{SmtpAttachment, SmtpMailMessage};
@@ -155,9 +155,8 @@ fn build_tls_parameters(
 
         if let Some(ca) = &options.ca {
             for bundle in ca {
-                let certificate = build_certificate(bundle).map_err(|error| {
-                    ConfigurationError::new(format!("SmtpSender: Invalid CA certificate - {error}"))
-                })?;
+                let certificate = build_certificate(bundle)
+                    .map_err(|error| config_error(format!("Invalid CA certificate - {error}")))?;
                 builder = builder.add_root_certificate(certificate);
             }
         }
@@ -165,24 +164,22 @@ fn build_tls_parameters(
         match (&options.cert, &options.key) {
             (Some(cert), Some(key)) => {
                 let identity = Identity::from_pem(cert, key).map_err(|error| {
-                    ConfigurationError::new(format!(
-                        "SmtpSender: Invalid client certificate or key - {error}"
-                    ))
+                    config_error(format!("Invalid client certificate or key - {error}"))
                 })?;
                 builder = builder.identify_with(identity);
             }
             (None, None) => {}
             _ => {
-                return Err(ConfigurationError::new(
-                    "SmtpSender: tls.cert and tls.key must be provided together.",
+                return Err(config_error(
+                    "tls.cert and tls.key must be provided together.",
                 ));
             }
         }
     }
 
-    builder.build().map_err(|error| {
-        ConfigurationError::new(format!("SmtpSender: Invalid TLS configuration - {error}"))
-    })
+    builder
+        .build()
+        .map_err(|error| config_error(format!("Invalid TLS configuration - {error}")))
 }
 
 fn build_certificate(bytes: &[u8]) -> Result<Certificate, LettreSmtpError> {
@@ -205,9 +202,8 @@ fn build_dkim(config: &SmtpConfig) -> Result<Option<Arc<DkimConfig>>, Configurat
         SmtpDkimAlgorithm::Rsa => DkimSigningAlgorithm::Rsa,
         SmtpDkimAlgorithm::Ed25519 => DkimSigningAlgorithm::Ed25519,
     };
-    let key = DkimSigningKey::new(&options.private_key, algorithm).map_err(|error| {
-        ConfigurationError::new(format!("SmtpSender: Invalid DKIM private key - {error}"))
-    })?;
+    let key = DkimSigningKey::new(&options.private_key, algorithm)
+        .map_err(|error| config_error(format!("Invalid DKIM private key - {error}")))?;
 
     Ok(Some(Arc::new(DkimConfig::default_config(
         options.key_selector.clone(),
@@ -285,7 +281,7 @@ fn mailbox(address: &EmailAddress) -> Result<Mailbox, SmtpTransportError> {
             address.address
         ))
     })?;
-    let name = address.name.clone().filter(|name| !name.is_empty());
+    let name = address.display_name().map(str::to_string);
     Ok(Mailbox::new(name, email))
 }
 

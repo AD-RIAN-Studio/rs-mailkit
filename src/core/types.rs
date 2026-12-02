@@ -4,11 +4,12 @@
 //! (`string | EmailAddress | { email, name }`, `Recipient | Recipient[]`,
 //! `string | Uint8Array`). Rust expresses those as enums with `From`
 //! conversions so call sites stay ergonomic.
+//!
+//! Address parsing and recipient normalization live in
+//! [`crate::core::addressing`].
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -36,6 +37,11 @@ impl EmailAddress {
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
+    }
+
+    /// Returns the display name when it is not empty.
+    pub fn display_name(&self) -> Option<&str> {
+        self.name.as_deref().filter(|name| !name.is_empty())
     }
 }
 
@@ -284,6 +290,22 @@ impl EmailAttachment {
             cid: None,
         }
     }
+
+    /// Returns the effective MIME type.
+    ///
+    /// Prefers a non-empty `mime_type`, then a non-empty `content_type`, and
+    /// falls back to `application/octet-stream`.
+    pub fn effective_content_type(&self) -> &str {
+        self.mime_type
+            .as_deref()
+            .filter(|mime_type| !mime_type.is_empty())
+            .or_else(|| {
+                self.content_type
+                    .as_deref()
+                    .filter(|content_type| !content_type.is_empty())
+            })
+            .unwrap_or("application/octet-stream")
+    }
 }
 
 impl Default for EmailAttachment {
@@ -347,74 +369,6 @@ impl From<&[u8]> for AttachmentContent {
     fn from(value: &[u8]) -> Self {
         Self::Bytes(value.to_vec())
     }
-}
-
-static EMAIL_ADDRESS_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^(?:["']?([^"']+)["']?\s+)?<?([^\s<>@]+@[^\s<>@]+)>?$"#)
-        .expect("valid email address regex")
-});
-
-/// Parses an RFC 5322 formatted address string into an [`EmailAddress`].
-///
-/// Supports `"user@example.com"`, `"Sender Name <sender@example.com>"`, and
-/// quoted display names.
-pub fn parse_email_address(input: &str) -> EmailAddress {
-    if input.is_empty() {
-        return EmailAddress::default();
-    }
-
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return EmailAddress::default();
-    }
-
-    match EMAIL_ADDRESS_RE.captures(trimmed) {
-        Some(captures) => {
-            let name = captures
-                .get(1)
-                .map(|value| value.as_str().trim().to_string())
-                .filter(|value| !value.is_empty());
-            let address = captures
-                .get(2)
-                .map(|value| value.as_str().trim().to_string())
-                .unwrap_or_default();
-            EmailAddress { address, name }
-        }
-        None => EmailAddress {
-            address: trimmed.to_string(),
-            name: None,
-        },
-    }
-}
-
-/// Normalizes a [`Recipient`] into an [`EmailAddress`].
-pub fn normalize_recipient(recipient: &Recipient) -> EmailAddress {
-    match recipient {
-        Recipient::Email(address) => EmailAddress {
-            address: address.trim().to_string(),
-            name: None,
-        },
-        Recipient::Legacy(legacy) => EmailAddress {
-            address: legacy.email.trim().to_string(),
-            name: legacy.name.as_ref().map(|name| name.trim().to_string()),
-        },
-        Recipient::Address(address) => EmailAddress {
-            address: address.address.trim().to_string(),
-            name: address.name.as_ref().map(|name| name.trim().to_string()),
-        },
-    }
-}
-
-/// Normalizes one or many recipients, filtering out empty addresses.
-pub fn normalize_recipients(recipients: Option<&RecipientList>) -> Vec<EmailAddress> {
-    recipients
-        .map(|list| {
-            list.iter()
-                .map(normalize_recipient)
-                .filter(|recipient| !recipient.address.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Common sender and recipient addressing options.

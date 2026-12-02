@@ -70,7 +70,8 @@ cargo build --examples --all-features
 
 ## Architectural Boundaries
 
-- `src/core/`: domain models and option types (`types.rs`), error hierarchy
+- `src/core/`: domain models and option types (`types.rs`), RFC 5322 address
+  parsing and recipient normalization (`addressing.rs`), error hierarchy
   (`errors.rs`), sync client (`client.rs`), and async client (`async_client.rs`).
 - `src/renderers/`: renderer contracts, default responsive HTML renderer, and
   HTML-to-plain-text utilities.
@@ -81,9 +82,9 @@ cargo build --examples --all-features
   blocking adapter, shared HTTP infrastructure, and provider transports.
 - `src/transports/http/`: provider-agnostic HTTP request/response types,
   `HttpClient`/`AsyncHttpClient`, `UreqHttpClient`, and `ReqwestAsyncHttpClient`.
-- `src/transports/common.rs`: shared JSON serialization and network/batch-error
-  wrapping for HTTP API providers.
-- `src/transports/results.rs`: provider-agnostic bulk-result combining.
+- `src/transports/common.rs`: shared transport helpers, including HTTP JSON
+  serialization and network/batch-error wrapping, bulk-result combining,
+  transport labels, default-from validation, and mutex-poisoning recovery.
 - `src/transports/cpaas/`: only Zoho-specific config, payload/response types,
   settings, payload builder, sync sender, and async sender.
 - `src/transports/smtp/`: only SMTP config, neutral message/transporter
@@ -112,10 +113,9 @@ cargo build --examples --all-features
 - Use `ureq` in the shared HTTP layer and synchronous providers; use `reqwest`
   only behind `async`.
 - Use `lettre` only behind `smtp`; do not leak its types through the public API.
-- Keep provider-agnostic HTTP/client code in `src/transports/http/`, shared
-  HTTP plumbing in `src/transports/common.rs`, and bulk-result combining in
-  `src/transports/results.rs`; provider folders should only contain
-  provider-specific behavior.
+- Keep provider-agnostic HTTP/client code in `src/transports/http/` and shared
+  transport helpers in `src/transports/common.rs`; provider folders should only
+  contain provider-specific behavior.
 - Do not add runtime dependencies without a clear parity or testability reason.
 - Prefer existing dependencies: `serde`, `serde_json`, `thiserror`, `regex`,
   `base64`, `ureq`, `lettre`, `async-trait`, `reqwest`, `tokio`.
@@ -130,6 +130,9 @@ cargo build --examples --all-features
 - **Single source of truth**: define each type once in its canonical module.
   Only `src/lib.rs` re-exports public items; submodules must not create aliases
   or re-export other modules' types.
+- **Type modules**: data-only modules such as `types.rs` hold data shapes and
+  their inherent constructors. Reusable free-function helpers belong to the
+  owning behavior module or `src/transports/common.rs`.
 - **Option structs**: flat fields like the TypeScript object literals, with
   `#[derive(Default)]` and `..Default::default()` at call sites.
 - **Bulk results**: every bulk path returns `BulkSendResult` with
@@ -140,6 +143,9 @@ cargo build --examples --all-features
 - **SMTP testability**: `SmtpConfig::transporter(...)` accepts a
   `SmtpTransporter` implementation so tests can inject a mock; `lettre` stays
   inside `src/transports/smtp/lettre_transporter.rs`.
+- **Shared normalizers**: use `EmailAttachment::effective_content_type()` for
+  the MIME fallback and `EmailAddress::display_name()` for non-empty display
+  names instead of re-implementing those checks.
 - **Parity**: copy HTML/plain-text strings, whitespace, entities, and error
   messages verbatim. Preserve TypeScript nullish vs truthy fallback behavior.
 - **Lazy singleton**: keep `EmailTemplateFactory::default_instance()` lazy via

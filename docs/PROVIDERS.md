@@ -36,9 +36,8 @@ Rules:
   types.
 - Public items are re-exported from `src/lib.rs`, behind the provider feature.
 - Provider modules contain only provider-specific behavior. Shared JSON,
-  network-error, and batch-error helpers live in
-  `src/transports/common.rs`; the provider-agnostic bulk-result combiner lives
-  in `src/transports/results.rs`; shared HTTP contracts live in
+  network/batch-error, bulk-result, label, default-from validation, and mutex
+  helpers live in `src/transports/common.rs`; shared HTTP contracts live in
   `src/transports/http/`.
 - Do not create a provider folder until the implementation exists. Prefer a
   short design note (or this guide) over compiling placeholders.
@@ -117,10 +116,13 @@ Checklist:
 
 1. **Validate and normalize config** in `settings.rs` (or an equivalent) and
    return `ConfigurationError`. Prefix messages with the user-facing transport
-   name, for example `CpaasHttpSender: Missing or invalid apiToken.`.
-2. **Define labels** once:
+   name, for example `CpaasHttpSender: Missing or invalid apiToken.`. Reuse
+   `transports::common::normalize_default_from` for the from-address checks.
+2. **Define labels** once in the provider module, using the shared type:
 
    ```rust
+   use crate::transports::common::TransportLabels;
+
    pub(crate) const TRANSPORT_NAME: &str = "cpaas";
    pub(crate) const CPAAS_LABELS: TransportLabels = TransportLabels {
        name: TRANSPORT_NAME,
@@ -196,7 +198,8 @@ SMTP does not use `transports/http` or the HTTP helpers in `common.rs`.
      encoded to base64 by the transport.
    - SMTP: string content is UTF-8 by default; `encoding: "base64"` is decoded
      by the transport.
-   Byte content is always binary.
+   Byte content is always binary. Use
+   `EmailAttachment::effective_content_type()` for the shared MIME fallback.
 8. **Map protocol errors** into `TransportError` with the provider prefix,
    `status_code`/`response_body` when the protocol exposes them, and a JSON
    `raw_response`.

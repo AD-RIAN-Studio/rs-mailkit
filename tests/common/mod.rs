@@ -17,42 +17,74 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-#[cfg(feature = "cpaas")]
-/// Synchronous HTTP mock that records requests and returns queued responses.
-pub struct MockHttpClient {
+#[cfg(any(feature = "cpaas", feature = "async"))]
+struct MockHttpState {
     requests: Mutex<Vec<HttpRequest>>,
     responses: Mutex<VecDeque<Result<HttpResponse, HttpError>>>,
 }
 
-#[cfg(feature = "cpaas")]
-impl MockHttpClient {
-    pub fn new(responses: Vec<Result<HttpResponse, HttpError>>) -> Self {
+#[cfg(any(feature = "cpaas", feature = "async"))]
+impl MockHttpState {
+    fn new(responses: Vec<Result<HttpResponse, HttpError>>) -> Self {
         Self {
             requests: Mutex::new(Vec::new()),
             responses: Mutex::new(responses.into()),
         }
     }
 
-    pub fn with_response(response: Result<HttpResponse, HttpError>) -> Self {
+    fn with_response(response: Result<HttpResponse, HttpError>) -> Self {
         Self::new(vec![response])
     }
 
-    pub fn requests(&self) -> Vec<HttpRequest> {
+    fn execute(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        lock(&self.requests).push(request);
+        lock(&self.responses)
+            .pop_front()
+            .expect("mock response queue is empty")
+    }
+
+    fn requests(&self) -> Vec<HttpRequest> {
         lock(&self.requests).clone()
     }
 
-    pub fn call_count(&self) -> usize {
+    fn call_count(&self) -> usize {
         lock(&self.requests).len()
+    }
+}
+
+#[cfg(feature = "cpaas")]
+/// Synchronous HTTP mock that records requests and returns queued responses.
+pub struct MockHttpClient {
+    state: MockHttpState,
+}
+
+#[cfg(feature = "cpaas")]
+impl MockHttpClient {
+    pub fn new(responses: Vec<Result<HttpResponse, HttpError>>) -> Self {
+        Self {
+            state: MockHttpState::new(responses),
+        }
+    }
+
+    pub fn with_response(response: Result<HttpResponse, HttpError>) -> Self {
+        Self {
+            state: MockHttpState::with_response(response),
+        }
+    }
+
+    pub fn requests(&self) -> Vec<HttpRequest> {
+        self.state.requests()
+    }
+
+    pub fn call_count(&self) -> usize {
+        self.state.call_count()
     }
 }
 
 #[cfg(feature = "cpaas")]
 impl HttpClient for MockHttpClient {
     fn execute(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
-        lock(&self.requests).push(request);
-        lock(&self.responses)
-            .pop_front()
-            .expect("mock response queue is empty")
+        self.state.execute(request)
     }
 }
 
@@ -95,29 +127,29 @@ pub fn body_json(request: &HttpRequest) -> Value {
 
 #[cfg(feature = "async")]
 pub struct MockAsyncHttpClient {
-    requests: Mutex<Vec<HttpRequest>>,
-    responses: Mutex<VecDeque<Result<HttpResponse, HttpError>>>,
+    state: MockHttpState,
 }
 
 #[cfg(feature = "async")]
 impl MockAsyncHttpClient {
     pub fn new(responses: Vec<Result<HttpResponse, HttpError>>) -> Self {
         Self {
-            requests: Mutex::new(Vec::new()),
-            responses: Mutex::new(responses.into()),
+            state: MockHttpState::new(responses),
         }
     }
 
     pub fn with_response(response: Result<HttpResponse, HttpError>) -> Self {
-        Self::new(vec![response])
+        Self {
+            state: MockHttpState::with_response(response),
+        }
     }
 
     pub fn requests(&self) -> Vec<HttpRequest> {
-        lock(&self.requests).clone()
+        self.state.requests()
     }
 
     pub fn call_count(&self) -> usize {
-        lock(&self.requests).len()
+        self.state.call_count()
     }
 }
 
@@ -125,10 +157,7 @@ impl MockAsyncHttpClient {
 #[async_trait::async_trait]
 impl rs_mailkit::AsyncHttpClient for MockAsyncHttpClient {
     async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
-        lock(&self.requests).push(request);
-        lock(&self.responses)
-            .pop_front()
-            .expect("mock response queue is empty")
+        self.state.execute(request)
     }
 }
 

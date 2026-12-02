@@ -9,6 +9,15 @@ use std::fmt;
 
 use serde_json::Value;
 
+/// Returns the source error from an optional boxed error.
+pub(crate) fn source_ref<'a>(
+    source: &'a Option<Box<dyn Error + Send + Sync + 'static>>,
+) -> Option<&'a (dyn Error + 'static)> {
+    source
+        .as_ref()
+        .map(|source| source.as_ref() as &(dyn Error + 'static))
+}
+
 /// Thrown when transport configuration is missing or invalid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
@@ -118,9 +127,7 @@ impl fmt::Display for TransportError {
 
 impl Error for TransportError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.cause
-            .as_ref()
-            .map(|cause| cause.as_ref() as &(dyn Error + 'static))
+        source_ref(&self.cause)
     }
 }
 

@@ -1,7 +1,7 @@
 //! In-memory email sender for tests, local development, and CI.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
 
 use serde_json::json;
 
@@ -11,16 +11,11 @@ use crate::core::types::{
     SendMailOptions, SendResult,
 };
 use crate::time::now_millis;
+use crate::transports::common::lock;
 use crate::transports::sender::EmailSender;
 
 #[cfg(feature = "async")]
 use crate::transports::sender::AsyncEmailSender;
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// In-memory email sender that captures every dispatched email.
 #[derive(Debug, Default)]

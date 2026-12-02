@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::core::addressing::{apply_from_name, apply_to_name};
 use crate::core::errors::{ConfigurationError, MailKitError};
 use crate::core::types::{
-    BulkKnownTemplateSendOptions, BulkSendOptions, BulkSendResult, EmailAddress, EmailAttachment,
+    BulkKnownTemplateSendOptions, BulkSendOptions, BulkSendResult, EmailAttachment,
     KnownTemplateSendOptions, Recipient, RecipientList, SendBulkMailOptions, SendMailOptions,
-    SendResult, normalize_recipient,
+    SendResult,
 };
 use crate::renderers::default::DefaultEmailRenderer;
 use crate::renderers::html_to_plaintext::html_to_plain_text;
@@ -330,34 +331,6 @@ impl MailKit {
         }
 
         resolved.filter(|name| !name.is_empty())
-    }
-}
-
-pub(crate) fn apply_to_name(to: &RecipientList, recipient_name: Option<&str>) -> RecipientList {
-    match (to, recipient_name.filter(|name| !name.is_empty())) {
-        (RecipientList::One(Recipient::Email(address)), Some(name)) => {
-            RecipientList::One(Recipient::Address(EmailAddress {
-                address: address.clone(),
-                name: Some(name.to_string()),
-            }))
-        }
-        (to, _) => to.clone(),
-    }
-}
-
-pub(crate) fn apply_from_name(
-    from: Option<Recipient>,
-    from_name: Option<&str>,
-) -> Option<Recipient> {
-    match (from, from_name.filter(|name| !name.is_empty())) {
-        (Some(from), Some(name)) => {
-            let normalized = normalize_recipient(&from);
-            Some(Recipient::Address(EmailAddress {
-                address: normalized.address,
-                name: Some(name.to_string()),
-            }))
-        }
-        (from, _) => from,
     }
 }
 

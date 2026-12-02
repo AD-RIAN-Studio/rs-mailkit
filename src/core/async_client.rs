@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::core::client::{SendTemplateOptions, apply_from_name, apply_to_name};
+use crate::core::addressing::{apply_from_name, apply_to_name};
+use crate::core::client::SendTemplateOptions;
 use crate::core::errors::{ConfigurationError, MailKitError};
 use crate::core::types::{
     BulkKnownTemplateSendOptions, BulkSendOptions, BulkSendResult, KnownTemplateSendOptions,

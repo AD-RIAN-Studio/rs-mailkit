@@ -1,34 +1,24 @@
 //! Synchronous SMTP transport.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
+use crate::core::addressing::{normalize_recipient, normalize_recipients};
 use crate::core::errors::{ConfigurationError, TransportError};
 use crate::core::types::{
     AttachmentContent, AttachmentEncoding, BulkSendOptions, BulkSendResult, EmailAddress,
-    EmailAttachment, Recipient, RecipientList, SendMailOptions, SendResult, normalize_recipient,
-    normalize_recipients,
+    EmailAttachment, Recipient, RecipientList, SendMailOptions, SendResult,
 };
-use crate::transports::results::combine_bulk_results;
+use crate::transports::common::{combine_bulk_results, lock};
 use crate::transports::sender::EmailSender;
-use crate::transports::smtp::config::{SmtpAuth, SmtpConfig};
+use crate::transports::smtp::config::{SMTP_LABELS, SmtpConfig};
 use crate::transports::smtp::lettre_transporter::LettreSmtpTransporter;
 use crate::transports::smtp::message::{SmtpAttachment, SmtpEnvelope, SmtpMailMessage};
 use crate::transports::smtp::transporter::{SmtpTransportError, SmtpTransporter};
-
-/// Transport name used in results and errors.
-pub(crate) const TRANSPORT_NAME: &str = "smtp";
-
-const DISPLAY_NAME: &str = "SmtpSender";
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// SMTP transport backed by `lettre`.
 ///
@@ -60,16 +50,14 @@ impl SmtpSender {
     /// The underlying client is built eagerly so invalid TLS or DKIM
     /// configuration fails here rather than on the first send.
     pub fn new(config: SmtpConfig) -> Result<Self, ConfigurationError> {
-        validate_config(&config)?;
-        let default_from = normalize_recipient(&config.from);
-        let sender = Self {
+        let default_from = config.validate()?;
+        let transporter = create_transporter(&config)?;
+
+        Ok(Self {
             default_from,
             config,
-            transporter: Mutex::new(None),
-        };
-        let transporter = sender.build_transporter()?;
-        *lock(&sender.transporter) = Some(transporter);
-        Ok(sender)
+            transporter: Mutex::new(Some(transporter)),
+        })
     }
 
     /// Verifies the SMTP connection and authentication without sending an email.
@@ -91,14 +79,6 @@ impl SmtpSender {
         }
     }
 
-    fn build_transporter(&self) -> Result<Arc<dyn SmtpTransporter>, ConfigurationError> {
-        if let Some(transporter) = &self.config.transporter {
-            return Ok(Arc::clone(transporter));
-        }
-
-        Ok(Arc::new(LettreSmtpTransporter::new(&self.config)?))
-    }
-
     fn get_transporter(&self) -> Result<Arc<dyn SmtpTransporter>, TransportError> {
         {
             let guard = lock(&self.transporter);
@@ -107,15 +87,9 @@ impl SmtpSender {
             }
         }
 
-        let transporter = self.build_transporter().map_err(|error| {
-            TransportError::new(
-                format!(
-                    "{DISPLAY_NAME}: Failed to create transport - {}",
-                    error.message
-                ),
-                TRANSPORT_NAME,
-            )
-            .with_cause(Box::new(error))
+        let transporter = create_transporter(&self.config).map_err(|error| {
+            transport_error(format!("Failed to create transport - {}", error.message))
+                .with_cause(Box::new(error))
         })?;
         *lock(&self.transporter) = Some(Arc::clone(&transporter));
         Ok(transporter)
@@ -123,32 +97,24 @@ impl SmtpSender {
 
     fn build_message(
         &self,
-        options: &SendMailOptions,
-        bounce_address: Option<&str>,
+        fields: SmtpMessageFields<'_>,
     ) -> Result<SmtpMailMessage, TransportError> {
-        let from = options
+        let from = fields
             .from
-            .as_ref()
             .map(normalize_recipient)
             .unwrap_or_else(|| self.default_from.clone());
         if from.address.is_empty() {
-            return Err(TransportError::new(
-                "SmtpSender: The from address must not be empty.",
-                TRANSPORT_NAME,
-            ));
+            return Err(transport_error("The from address must not be empty."));
         }
 
-        let to = normalize_recipients(Some(&options.to));
+        let to = normalize_recipients(Some(fields.to));
         if to.is_empty() {
-            return Err(TransportError::new(
-                "SmtpSender: At least one recipient is required.",
-                TRANSPORT_NAME,
-            ));
+            return Err(transport_error("At least one recipient is required."));
         }
 
-        let cc = normalize_recipients(options.cc.as_ref());
-        let bcc = normalize_recipients(options.bcc.as_ref());
-        let reply_to = normalize_recipients(options.reply_to.as_ref());
+        let cc = normalize_recipients(fields.cc);
+        let bcc = normalize_recipients(fields.bcc);
+        let reply_to = normalize_recipients(fields.reply_to);
 
         let envelope_to = to
             .iter()
@@ -156,13 +122,14 @@ impl SmtpSender {
             .chain(bcc.iter())
             .map(|recipient| recipient.address.clone())
             .collect();
-        let envelope_from = bounce_address
+        let envelope_from = fields
+            .bounce_address
             .map(str::trim)
             .filter(|address| !address.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| from.address.clone());
 
-        let attachments = match &options.attachments {
+        let attachments = match fields.attachments {
             Some(attachments) => attachments
                 .iter()
                 .map(to_smtp_attachment)
@@ -176,10 +143,10 @@ impl SmtpSender {
             cc,
             bcc,
             reply_to,
-            subject: options.subject.clone(),
-            html: options.html.clone(),
-            text: options.text.clone(),
-            headers: options.headers.clone().unwrap_or_default(),
+            subject: fields.subject.to_string(),
+            html: fields.html.to_string(),
+            text: fields.text.map(str::to_string),
+            headers: fields.headers.cloned().unwrap_or_default(),
             attachments,
             envelope: SmtpEnvelope {
                 from: envelope_from,
@@ -203,12 +170,12 @@ impl SmtpSender {
 
     fn wrap_error(&self, error: SmtpTransportError, context: Option<&str>) -> TransportError {
         let prefix = match context {
-            Some(context) => format!("{DISPLAY_NAME}: {context}"),
-            None => format!("{DISPLAY_NAME}: Failed to send email"),
+            Some(context) => format!("{}: {context}", SMTP_LABELS.display_name),
+            None => format!("{}: Failed to send email", SMTP_LABELS.display_name),
         };
         let raw_response = error.to_json();
         let mut transport =
-            TransportError::new(format!("{prefix} - {}", error.message), TRANSPORT_NAME);
+            TransportError::new(format!("{prefix} - {}", error.message), SMTP_LABELS.name);
         if let Some(status_code) = error.status_code {
             transport = transport.with_status_code(status_code);
         }
@@ -223,11 +190,11 @@ impl SmtpSender {
 
 impl EmailSender for SmtpSender {
     fn name(&self) -> &str {
-        TRANSPORT_NAME
+        SMTP_LABELS.name
     }
 
     fn send(&self, options: SendMailOptions) -> Result<SendResult, TransportError> {
-        let message = self.build_message(&options, None)?;
+        let message = self.build_message(SmtpMessageFields::from_send(&options))?;
         let transporter = self.get_transporter()?;
         self.deliver(transporter.as_ref(), &message, None)
     }
@@ -239,9 +206,8 @@ impl EmailSender for SmtpSender {
     fn send_bulk(&self, options: BulkSendOptions) -> Result<BulkSendResult, TransportError> {
         let recipients = normalize_recipients(Some(&options.to));
         if recipients.is_empty() {
-            return Err(TransportError::new(
-                "SmtpSender: At least one recipient is required for bulk sending.",
-                TRANSPORT_NAME,
+            return Err(transport_error(
+                "At least one recipient is required for bulk sending.",
             ));
         }
 
@@ -250,8 +216,9 @@ impl EmailSender for SmtpSender {
         let mut results = Vec::with_capacity(total);
 
         for (index, recipient) in recipients.iter().enumerate() {
-            let send_options = bulk_to_send_options(&options, recipient, index == 0);
-            let message = self.build_message(&send_options, options.bounce_address.as_deref())?;
+            let to = RecipientList::One(Recipient::Address(recipient.clone()));
+            let message =
+                self.build_message(SmtpMessageFields::from_bulk(&options, &to, index == 0))?;
             let context = format!(
                 "Batch send failed for recipient {} of {} ({})",
                 index + 1,
@@ -265,143 +232,103 @@ impl EmailSender for SmtpSender {
     }
 }
 
-fn validate_config(config: &SmtpConfig) -> Result<(), ConfigurationError> {
-    if matches!(&config.from, Recipient::Email(address) if address.is_empty()) {
-        return Err(ConfigurationError::new(
-            "SmtpSender: Missing required default from address.",
-        ));
-    }
-
-    let default_from = normalize_recipient(&config.from);
-    if default_from.address.is_empty() {
-        return Err(ConfigurationError::new(
-            "SmtpSender: Configured from address must not be empty.",
-        ));
-    }
-
-    if config.host.trim().is_empty() {
-        return Err(ConfigurationError::new(
-            "SmtpSender: Missing or invalid host.",
-        ));
-    }
-
-    if config.port == Some(0) {
-        return Err(ConfigurationError::new(
-            "SmtpSender: port must be an integer between 1 and 65535.",
-        ));
-    }
-
-    if let Some(auth) = &config.auth {
-        validate_auth(auth)?;
-    }
-
-    if config.transporter.is_some() && config.dkim.is_some() {
-        return Err(ConfigurationError::new(
-            "SmtpSender: A custom transporter cannot be combined with DKIM signing.",
-        ));
-    }
-
-    if let Some(tls) = &config.tls {
-        match (&tls.cert, &tls.key) {
-            (Some(_), Some(_)) | (None, None) => {}
-            _ => {
-                return Err(ConfigurationError::new(
-                    "SmtpSender: tls.cert and tls.key must be provided together.",
-                ));
-            }
-        }
-    }
-
-    Ok(())
+/// Borrowed fields shared by single and bulk SMTP sends.
+struct SmtpMessageFields<'a> {
+    from: Option<&'a Recipient>,
+    to: &'a RecipientList,
+    cc: Option<&'a RecipientList>,
+    bcc: Option<&'a RecipientList>,
+    reply_to: Option<&'a RecipientList>,
+    attachments: Option<&'a [EmailAttachment]>,
+    headers: Option<&'a HashMap<String, String>>,
+    subject: &'a str,
+    html: &'a str,
+    text: Option<&'a str>,
+    bounce_address: Option<&'a str>,
 }
 
-fn validate_auth(auth: &SmtpAuth) -> Result<(), ConfigurationError> {
-    match auth {
-        SmtpAuth::Password(auth) if auth.user.trim().is_empty() || auth.pass.is_empty() => {
-            Err(ConfigurationError::new(
-                "SmtpSender: SMTP authentication requires non-empty user and pass.",
-            ))
+impl<'a> SmtpMessageFields<'a> {
+    fn from_send(options: &'a SendMailOptions) -> Self {
+        Self {
+            from: options.from.as_ref(),
+            to: &options.to,
+            cc: options.cc.as_ref(),
+            bcc: options.bcc.as_ref(),
+            reply_to: options.reply_to.as_ref(),
+            attachments: options.attachments.as_deref(),
+            headers: options.headers.as_ref(),
+            subject: &options.subject,
+            html: &options.html,
+            text: options.text.as_deref(),
+            bounce_address: None,
         }
-        SmtpAuth::OAuth2(auth)
-            if auth.user.trim().is_empty() || auth.access_token.trim().is_empty() =>
-        {
-            Err(ConfigurationError::new(
-                "SmtpSender: OAuth2 authentication requires user and accessToken.",
-            ))
+    }
+
+    fn from_bulk(
+        options: &'a BulkSendOptions,
+        to: &'a RecipientList,
+        include_cc_bcc: bool,
+    ) -> Self {
+        Self {
+            from: options.from.as_ref(),
+            to,
+            cc: if include_cc_bcc {
+                options.cc.as_ref()
+            } else {
+                None
+            },
+            bcc: if include_cc_bcc {
+                options.bcc.as_ref()
+            } else {
+                None
+            },
+            reply_to: options.reply_to.as_ref(),
+            attachments: options.attachments.as_deref(),
+            headers: options.headers.as_ref(),
+            subject: &options.subject,
+            html: &options.html,
+            text: options.text.as_deref(),
+            bounce_address: options.bounce_address.as_deref(),
         }
-        _ => Ok(()),
     }
 }
 
-fn bulk_to_send_options(
-    options: &BulkSendOptions,
-    recipient: &EmailAddress,
-    include_cc_bcc: bool,
-) -> SendMailOptions {
-    SendMailOptions {
-        from: options.from.clone(),
-        cc: if include_cc_bcc {
-            options.cc.clone()
-        } else {
-            None
-        },
-        bcc: if include_cc_bcc {
-            options.bcc.clone()
-        } else {
-            None
-        },
-        reply_to: options.reply_to.clone(),
-        attachments: options.attachments.clone(),
-        headers: options.headers.clone(),
-        tags: options.tags.clone(),
-        metadata: options.metadata.clone(),
-        to: RecipientList::One(Recipient::Address(recipient.clone())),
-        subject: options.subject.clone(),
-        html: options.html.clone(),
-        text: options.text.clone(),
+fn create_transporter(config: &SmtpConfig) -> Result<Arc<dyn SmtpTransporter>, ConfigurationError> {
+    match &config.transporter {
+        Some(transporter) => Ok(Arc::clone(transporter)),
+        None => Ok(Arc::new(LettreSmtpTransporter::new(config)?)),
     }
+}
+
+fn transport_error(message: impl Into<String>) -> TransportError {
+    TransportError::new(
+        format!("{}: {}", SMTP_LABELS.display_name, message.into()),
+        SMTP_LABELS.name,
+    )
 }
 
 fn to_smtp_attachment(attachment: &EmailAttachment) -> Result<SmtpAttachment, TransportError> {
     let content = match (&attachment.content, attachment.encoding) {
-        (AttachmentContent::Text(text), Some(AttachmentEncoding::Base64)) => STANDARD
-            .decode(text)
-            .map_err(|error| {
-                TransportError::new(
-                    format!(
-                        "SmtpSender: Failed to send email - invalid base64 attachment content for {}: {error}",
-                        attachment.filename
-                    ),
-                    TRANSPORT_NAME,
-                )
-            })?,
+        (AttachmentContent::Text(text), Some(AttachmentEncoding::Base64)) => {
+            STANDARD.decode(text).map_err(|error| {
+                transport_error(format!(
+                    "Failed to send email - invalid base64 attachment content for {}: {error}",
+                    attachment.filename
+                ))
+            })?
+        }
         (AttachmentContent::Text(text), _) => text.as_bytes().to_vec(),
         (AttachmentContent::Bytes(bytes), _) => bytes.clone(),
     };
 
-    let content_type = attachment
-        .mime_type
-        .as_deref()
-        .filter(|mime_type| !mime_type.is_empty())
-        .or_else(|| {
-            attachment
-                .content_type
-                .as_deref()
-                .filter(|content_type| !content_type.is_empty())
-        })
-        .unwrap_or("application/octet-stream")
-        .to_string();
-
-    let cid = attachment
-        .cid
-        .as_deref()
-        .filter(|cid| !cid.is_empty())
-        .map(str::to_string);
-
     Ok(SmtpAttachment {
         filename: attachment.filename.clone(),
         content,
-        content_type,
-        cid,
+        content_type: attachment.effective_content_type().to_string(),
+        cid: attachment
+            .cid
+            .as_deref()
+            .filter(|cid| !cid.is_empty())
+            .map(str::to_string),
     })
 }

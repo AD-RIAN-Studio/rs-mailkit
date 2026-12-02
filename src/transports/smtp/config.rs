@@ -2,8 +2,16 @@
 
 use std::sync::Arc;
 
-use crate::core::types::Recipient;
+use crate::core::errors::ConfigurationError;
+use crate::core::types::{EmailAddress, Recipient};
+use crate::transports::common::{TransportLabels, normalize_default_from};
 use crate::transports::smtp::transporter::SmtpTransporter;
+
+/// Error-message labels for the SMTP transport.
+pub(crate) const SMTP_LABELS: TransportLabels = TransportLabels {
+    name: "smtp",
+    display_name: "SmtpSender",
+};
 
 /// Configuration for [`SmtpSender`](super::sender::SmtpSender).
 #[derive(Clone, Default)]
@@ -64,6 +72,62 @@ impl SmtpConfig {
     {
         self.transporter = Some(transporter);
         self
+    }
+
+    /// Validates the configuration and returns the normalized default sender.
+    pub(crate) fn validate(&self) -> Result<EmailAddress, ConfigurationError> {
+        let default_from = normalize_default_from(&self.from, SMTP_LABELS.display_name)?;
+
+        if self.host.trim().is_empty() {
+            return Err(config_error("Missing or invalid host."));
+        }
+
+        if self.port == Some(0) {
+            return Err(config_error("port must be an integer between 1 and 65535."));
+        }
+
+        if let Some(auth) = &self.auth {
+            validate_auth(auth)?;
+        }
+
+        if self.transporter.is_some() && self.dkim.is_some() {
+            return Err(config_error(
+                "A custom transporter cannot be combined with DKIM signing.",
+            ));
+        }
+
+        if let Some(tls) = &self.tls {
+            match (&tls.cert, &tls.key) {
+                (Some(_), Some(_)) | (None, None) => {}
+                _ => {
+                    return Err(config_error(
+                        "tls.cert and tls.key must be provided together.",
+                    ));
+                }
+            }
+        }
+
+        Ok(default_from)
+    }
+}
+
+pub(crate) fn config_error(message: impl Into<String>) -> ConfigurationError {
+    ConfigurationError::new(format!("{}: {}", SMTP_LABELS.display_name, message.into()))
+}
+
+fn validate_auth(auth: &SmtpAuth) -> Result<(), ConfigurationError> {
+    match auth {
+        SmtpAuth::Password(auth) if auth.user.trim().is_empty() || auth.pass.is_empty() => Err(
+            config_error("SMTP authentication requires non-empty user and pass."),
+        ),
+        SmtpAuth::OAuth2(auth)
+            if auth.user.trim().is_empty() || auth.access_token.trim().is_empty() =>
+        {
+            Err(config_error(
+                "OAuth2 authentication requires user and accessToken.",
+            ))
+        }
+        _ => Ok(()),
     }
 }
 

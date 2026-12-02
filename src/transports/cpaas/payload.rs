@@ -3,11 +3,11 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
+use crate::core::addressing::{normalize_recipient, normalize_recipients};
 use crate::core::errors::TransportError;
 use crate::core::types::{
     AttachmentContent, AttachmentEncoding, BulkRecipient, BulkSendOptions, EmailAddress,
     EmailAttachment, KnownTemplateSendOptions, Recipient, RecipientList, SendMailOptions,
-    normalize_recipient, normalize_recipients,
 };
 use crate::transports::cpaas::settings::{CpaasSettings, TRANSPORT_NAME};
 use crate::transports::cpaas::types::{
@@ -457,23 +457,11 @@ impl CpaasPayloadBuilder {
             AttachmentContent::Text(text) => text.clone(),
             AttachmentContent::Bytes(bytes) => STANDARD.encode(bytes),
         };
-        let mime_type = attachment
-            .mime_type
-            .clone()
-            .filter(|mime_type| !mime_type.is_empty())
-            .or_else(|| {
-                attachment
-                    .content_type
-                    .clone()
-                    .filter(|content_type| !content_type.is_empty())
-            })
-            .unwrap_or_else(|| "application/octet-stream".to_string());
-
         CpaasAttachmentPayload {
             name: Some(attachment.filename.clone()),
             content: Some(content),
             file_cache_key: None,
-            mime_type: Some(mime_type),
+            mime_type: Some(attachment.effective_content_type().to_string()),
             cid: attachment.cid.clone(),
         }
     }

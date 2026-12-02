@@ -9,7 +9,7 @@ deliberate differences.
 
 | TypeScript | Rust |
 | --- | --- |
-| `src/core/types.ts` | `src/core/types.rs` |
+| `src/core/types.ts` | `src/core/types.rs` (data types) + `src/core/addressing.rs` (parsing/normalization) |
 | `src/core/errors.ts` | `src/core/errors.rs` |
 | `src/core/client.ts` | `src/core/client.rs` + `src/core/async_client.rs` |
 | `src/renderers/renderer.interface.ts` | `src/renderers/renderer.rs` |
@@ -30,15 +30,15 @@ deliberate differences.
 | `src/index.ts` | `src/lib.rs` |
 
 The TypeScript library has no built-in HTTP layer (providers use global
-`fetch`). Rust adds provider-agnostic modules for HTTP-based API transports:
+`fetch`). Rust adds provider-agnostic modules for HTTP-based API transports and
+shared transport helpers:
 
 | Rust | Purpose |
 | --- | --- |
 | `src/transports/http/types.rs` | `HttpRequest`, `HttpResponse`, `HttpError` |
 | `src/transports/http/sync_client.rs` | `HttpClient`, `UreqHttpClient` |
 | `src/transports/http/async_client.rs` | `AsyncHttpClient`, `ReqwestAsyncHttpClient` |
-| `src/transports/common.rs` | Shared JSON serialization and network/batch error wrapping |
-| `src/transports/results.rs` | Provider-agnostic bulk-result combining |
+| `src/transports/common.rs` | Shared transport helpers: JSON/network/batch errors, bulk-result combining, labels, default-from validation, mutex recovery |
 
 ## Type and API mapping
 

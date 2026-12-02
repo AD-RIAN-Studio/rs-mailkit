@@ -1,8 +1,8 @@
 //! CPaaS settings normalization shared by sync and async senders.
 
 use crate::core::errors::ConfigurationError;
-use crate::core::types::{EmailAddress, Recipient, normalize_recipient};
-use crate::transports::common::TransportLabels;
+use crate::core::types::EmailAddress;
+use crate::transports::common::{TransportLabels, normalize_default_from};
 use crate::transports::cpaas::types::CpaasHttpConfig;
 
 /// Transport name used in error messages and result metadata.
@@ -32,18 +32,7 @@ impl CpaasSettings {
             ));
         }
 
-        if matches!(&config.from, Recipient::Email(address) if address.is_empty()) {
-            return Err(ConfigurationError::new(
-                "CpaasHttpSender: Missing required default from address.",
-            ));
-        }
-
-        let default_from = normalize_recipient(&config.from);
-        if default_from.address.is_empty() {
-            return Err(ConfigurationError::new(
-                "CpaasHttpSender: Configured from address must not be empty.",
-            ));
-        }
+        let default_from = normalize_default_from(&config.from, CPAAS_LABELS.display_name)?;
 
         let raw_host = config.api_host.as_deref().unwrap_or("cpaas.zoho.com");
         let host = raw_host

@@ -105,8 +105,6 @@ impl fmt::Display for SmtpTransportError {
 
 impl Error for SmtpTransportError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.source
-            .as_ref()
-            .map(|source| source.as_ref() as &(dyn Error + 'static))
+        crate::core::errors::source_ref(&self.source)
     }
 }

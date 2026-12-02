@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::json;
 
+use crate::core::addressing::normalize_recipients;
 use crate::core::errors::TransportError;
 use crate::core::types::{
     BulkKnownTemplateSendOptions, BulkSendOptions, BulkSendResult, EmailAddress,
     KnownTemplateSendOptions, Recipient, RecipientList, SendMailOptions, SendResult,
-    normalize_recipients,
 };
 use crate::time::now_millis;
 use crate::transports::sender::EmailSender;
@@ -69,12 +69,10 @@ impl ConsoleEmailSender {
         let to = entry
             .to
             .iter()
-            .map(
-                |recipient| match recipient.name.as_deref().filter(|name| !name.is_empty()) {
-                    Some(name) => format!("{name} <{}>", recipient.address),
-                    None => recipient.address.clone(),
-                },
-            )
+            .map(|recipient| match recipient.display_name() {
+                Some(name) => format!("{name} <{}>", recipient.address),
+                None => recipient.address.clone(),
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let from = entry

@@ -47,6 +47,7 @@ pub mod transports;
 
 mod time;
 
+pub use crate::core::addressing::{normalize_recipient, normalize_recipients, parse_email_address};
 pub use crate::core::client::{MailKit, MailKitOptions, SendTemplateOptions, create_mail_kit};
 pub use crate::core::errors::{ConfigurationError, MailKitError, TemplateError, TransportError};
 pub use crate::core::types::*;
