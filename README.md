@@ -42,21 +42,21 @@ transport. For memory/console-only builds:
 
 ```toml
 [dependencies]
-rs-mailkit = { version = "0.1", default-features = false }
+rs-mailkit = { version = "0.2", default-features = false }
 ```
 
 For async support (and async CPaaS when `cpaas` is also enabled):
 
 ```toml
 [dependencies]
-rs-mailkit = { version = "0.1", features = ["async"] }
+rs-mailkit = { version = "0.2", features = ["async"] }
 ```
 
 For SMTP:
 
 ```toml
 [dependencies]
-rs-mailkit = { version = "0.1", features = ["smtp"] }
+rs-mailkit = { version = "0.2", features = ["smtp"] }
 ```
 
 ### Feature flags

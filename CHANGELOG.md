@@ -8,6 +8,27 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+### Added
+
+- Optional synchronous SMTP transport behind the `smtp` feature: `SmtpConfig`,
+  `SmtpSender`, and the injectable `SmtpTransporter` contract, with password and
+  OAuth2 authentication, implicit TLS/STARTTLS, client certificates, DKIM
+  signing, per-recipient bulk envelopes, and attachment support.
+- `EmailAttachment::encoding` for choosing UTF-8 or Base64 string content, with
+  transport-specific defaults (Base64 for Zoho CPaaS, UTF-8 for SMTP).
+- `EmailAddress::display_name` and `EmailAttachment::effective_content_type`
+  helpers shared by transports.
+
+### Changed
+
+- Extracted RFC 5322 parsing and recipient normalization into
+  `core/addressing.rs`; the helpers remain exported from the crate root.
+- Consolidated transport labels, mutex recovery, default-from validation, and
+  bulk-result combining into `transports/common.rs`.
+- Moved SMTP configuration validation onto `SmtpConfig`.
+
 ## [0.1.0] - 2026-12-01
 
 Initial public release.
